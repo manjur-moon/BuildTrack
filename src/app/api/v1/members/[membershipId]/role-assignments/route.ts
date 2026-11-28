@@ -1,3 +1,4 @@
+import { assertSameOrigin } from "@/server/construction/request";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/server/db/client";
 import { ApiError } from "@/server/api/errors";
@@ -36,6 +37,7 @@ export async function GET(request: NextRequest, route: RouteContext) {
 export async function POST(request: NextRequest, route: RouteContext) {
   const requestId = crypto.randomUUID();
   try {
+    assertSameOrigin(request);
     const actor = await requireAuthorizationContext(request.headers);
     const { membershipId } = await route.params;
     if (!membershipId || membershipId.length > 128) throw new ApiError(404, "NOT_FOUND", "Member not found.");

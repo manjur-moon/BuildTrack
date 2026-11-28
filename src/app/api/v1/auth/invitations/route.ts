@@ -1,3 +1,4 @@
+import { assertSameOrigin } from "@/server/construction/request";
 import { NextRequest } from "next/server";
 import { auth } from "@/server/auth/auth";
 import { prisma } from "@/server/db/client";
@@ -11,13 +12,16 @@ export const runtime = "nodejs";
 export async function POST(request: NextRequest) {
   const requestId = crypto.randomUUID();
   try {
+    assertSameOrigin(request);
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user.emailVerified) throw new ApiError(401, "UNAUTHENTICATED", "Sign in with a verified email.");
+    const organizationId = session.session.activeOrganizationId;
+    if (!organizationId) throw new ApiError(403, "FORBIDDEN", "Select an active organization before inviting members.");
     const member = await prisma.member.findFirst({
-      where: { userId: session.user.id, disabledAt: null, role: "owner" },
+      where: { organizationId, userId: session.user.id, disabledAt: null, role: "owner" },
       select: { organizationId: true },
     });
-    if (!member) throw new ApiError(403, "FORBIDDEN", "Only the organization owner can issue invitations in Step 5.");
+    if (!member) throw new ApiError(403, "FORBIDDEN", "Only the active organization owner can issue invitations.");
     const parsed = await parseJson(request, inviteMemberSchema);
     // Better Auth performs its own permission check and creates the invitation.
     let invitation: { id: string };

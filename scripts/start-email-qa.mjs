@@ -1,0 +1,13 @@
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { assertEmailQa } from '../src/server/auth/email-qa-guard.mjs';
+const addresses = assertEmailQa(process.env);
+const env = { ...process.env, NODE_ENV:'development', BETTER_AUTH_SECRET:randomBytes(32).toString('base64url'), MEDIA_S3_ENDPOINT:'http://127.0.0.1:1', MEDIA_S3_REGION:'ap-southeast-1', MEDIA_S3_BUCKET:'email-qa-disabled', MEDIA_S3_FORCE_PATH_STYLE:'true', MEDIA_S3_ACCESS_KEY_ID:'disabled', MEDIA_S3_SECRET_ACCESS_KEY:'disabled' };
+assertEmailQa(env);
+console.log('Email QA only. Keep this server running through the workflow.');
+console.log('Registration recipient:', addresses.recipient);
+console.log('Expiration recipient:', addresses.expiredRecipient);
+const child = spawn(process.execPath, ['node_modules/next/dist/bin/next','dev','--hostname','127.0.0.1','--port','3300'], { stdio:'inherit',env });
+for(const signal of ['SIGINT','SIGTERM']) process.on(signal,()=>child.kill(signal));
+child.on('error',()=>{console.error('Email QA server failed to start.');process.exitCode=1;});
+child.on('exit',code=>{process.exitCode=code??1;});

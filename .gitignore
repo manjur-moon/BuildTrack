@@ -10,3 +10,11 @@ coverage/
 src/generated/prisma/
 prisma/better-auth.generated.prisma
 .DS_Store
+
+# Local backups, test evidence and build metadata (do not commit secrets or reports)
+.buildtrack-backups/
+.buildtrack-e2e/
+.buildtrack-storage-qa/
+playwright-report/
+test-results/
+*.tsbuildinfo

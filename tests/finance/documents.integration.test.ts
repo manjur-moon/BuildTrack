@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import { afterAll,beforeAll,describe,expect,it,vi } from "vitest";
 import { config } from "dotenv";
 import type { AuthorizationContext } from "@/server/rbac/policy";
+vi.mock("@/server/expense-documents/pdf-scan.mjs", async importOriginal => ({
+  ...await importOriginal<typeof import("@/server/expense-documents/pdf-scan.mjs")>(),
+  pdfScannerConfigured: () => true,
+}));
 vi.mock("@/server/media/storage",()=>({
   temporaryKey:(org:string,id:string)=>`quarantine/${org}/${id}`,
   presignStagingUpload:vi.fn(async()=>({uploadUrl:"https://storage.example.test/upload",uploadHeaders:{"Content-Type":"application/pdf"},expiresInSeconds:120})),

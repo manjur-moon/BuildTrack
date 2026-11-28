@@ -1,3 +1,4 @@
+import { assertSameOrigin } from "@/server/construction/request";
 import type { NextRequest } from "next/server";
 import { ApiError } from "@/server/api/errors";
 import { errorResponse, ok } from "@/server/api/response";
@@ -10,6 +11,7 @@ type RouteContext = { params: Promise<{ assignmentId: string }> };
 export async function DELETE(request: NextRequest, route: RouteContext) {
   const requestId = crypto.randomUUID();
   try {
+    assertSameOrigin(request);
     const actor = await requireAuthorizationContext(request.headers);
     const { assignmentId } = await route.params;
     if (!assignmentId || assignmentId.length > 128) {

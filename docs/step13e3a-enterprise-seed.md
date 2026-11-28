@@ -1,0 +1,15 @@
+# Step 13E.3A V2: Enterprise demonstration seed
+
+The original `buildtrack_demo` and its eight-account integration tests remain unchanged. Enterprise mode requires a new empty database named `buildtrack_enterprise_demo` on localhost:5433 and the explicit `BUILDTRACK_DEMO_SEED=yes` flag. Never point this script at Neon or use these synthetic accounts in production. No migration beyond the five existing migrations is added.
+
+1. Create `buildtrack_enterprise_demo` in pgAdmin, using the local database owner.
+2. Set `DATABASE_URL` to that database (local port 5433), `BUILDTRACK_DEMO_SEED=yes`, and `BUILDTRACK_DEMO_PASSWORD` to a unique local password of 16–128 characters. Remove a manually set NODE_ENV. The password is shared only in isolated QA.
+3. Apply existing migrations using `npx prisma migrate deploy --config prisma7.config.ts` and run `npm run db:generate`.
+4. Run `npx tsx scripts/seed-demo.ts --enterprise`. One transaction creates both tenants, baseline scenarios, and enterprise fixtures; main-tenant counts and stock reconciliation are checked before commit. It rejects populated identity tables rather than overwriting or deleting data.
+5. Run `npx tsx scripts/seed-demo.ts --enterprise --verify` for a read-only check of the initial snapshot. It is deliberately strict: manual modifications may cause a mismatch. Do not reseed a populated database.
+6. `npm run test -- tests/demo/enterprise-plan.test.ts tests/demo/seed-guard.test.ts` and `node --test tests/demo/enterprise.static.test.mjs tests/demo/seed.static.test.mjs`.
+7. To view enterprise data, retain its DATABASE_URL, remove seed flag/password and set BETTER_AUTH_URL=http://localhost:3000. Run npm run dev. Log in with owner@buildtrack.example.test and the local seed password. The original eight account addresses still exist, plus contractor-02 through contractor-25 @buildtrack.example.test. Stop the server and close the terminal to return to ordinary local development. Do not use the original small-fixture integration suite against the enterprise database; it checks exact smaller counts.
+
+Main tenant: 12 projects, 120 tasks, 25 contractor companies and 25 affiliated users, 60 expenses, 40 catalog materials, 24 sites, 36 milestones, 120 inventory balances, 200 movements, 30 requisitions, 60 progress reports, 40 dependencies, 50 notifications, 300+ synthetic audit rows. Additional tenant: one project and one task. 32 accounts total. The additional 24 contractor profiles include 20 active companies with project/task assignments, two suspended and two inactive. Inactive/suspended companies have no operational grants.
+
+Dates are relative to the current Dhaka day. The data is synthetic, created directly as fixtures, not proof that all corresponding business APIs ran successfully. Stock receipts are reconciled to balances; no actual consumption/issuance fixtures, no files or email delivery, and no cloud provisioning. The existing small seed remains the stable target for E2E/RBAC tests. Actual database execution is required to verify the counts; source-level tests alone do not certify it.

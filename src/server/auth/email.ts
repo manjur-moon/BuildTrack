@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { getAuthEnv } from "./auth-env";
+import { assertEmailQaDelivery } from "./email-qa-guard.mjs";
 
 export function safeEmailHtml(value: string) {
   const escapes: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -7,12 +8,15 @@ export function safeEmailHtml(value: string) {
 }
 
 export async function sendAuthEmail(to: string, subject: string, link: string) {
+  const qa = process.env.BUILDTRACK_EMAIL_QA === "yes";
+  if (qa) assertEmailQaDelivery(process.env, to, link);
   const cfg = getAuthEnv();
   const transport = nodemailer.createTransport({
     host: cfg.SMTP_HOST,
     port: cfg.SMTP_PORT,
     secure: cfg.SMTP_SECURE === "true",
-    requireTLS: process.env.NODE_ENV === "production" && cfg.SMTP_SECURE !== "true",
+    requireTLS: (qa || process.env.NODE_ENV === "production") && cfg.SMTP_SECURE !== "true",
+    ...(qa ? { connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000 } : {}),
     tls: { minVersion: "TLSv1.2" },
     ...(cfg.SMTP_USER && cfg.SMTP_PASSWORD ? { auth: { user: cfg.SMTP_USER, pass: cfg.SMTP_PASSWORD } } : {}),
   });

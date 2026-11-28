@@ -1,75 +1,93 @@
-# BuildTrack — Step 6D: Database-Backed RBAC Security Integration
+# BuildTrack — Construction Management Platform
 
-## Scope and status
+BuildTrack is a multi-tenant construction operations application for managing projects, sites, tasks, contractors, budgets, expenses, materials, milestones and site progress. It includes role-scoped dashboards, Kanban, reports, notifications and audit history.
 
-This is an **integration test candidate**, not a claim that it already passed on the user's Windows project. It exercises the Step 6C grant/revoke service against real PostgreSQL tables, audit events, uniqueness, project/site prerequisites, cross-tenant foreign keys, and unauthenticated API denial. It does **not** fully test authenticated HTTP role-management flows, cookie sessions, simultaneous grant/revoke races, or transactional domain writes. These remain gates before Step 6 completion.
+- Repository: https://github.com/manjur-moon/BuildTrack
+- Demo URL: https://build-track-chi.vercel.app/ (submission deployment must be verified by the operator)
+- Status: synthetic evaluation/demo release; not approved for real customer data until outstanding security and operational gates are closed.
 
-### Safety first
+## Technology
 
-- **Run against `buildtrack_auth_test` only.** The test file requires `RUN_RBAC_INTEGRATION=1` plus an explicitly provided `DATABASE_URL` for `buildtrack_auth_test` at `localhost:5433`. It refuses `buildtrack_dev` even if `.env` points there.
-- The test writes **temporary isolated fixtures** and deletes only those fixtures in `afterAll`. Never use real customer data, staging, or production.
-- The test performs no schema migration, reset, or table truncation.
-- It loads `.env` only for required Better Auth environment variables; `override:false` preserves the explicitly selected test database.
-- A hard process crash can leave test fixtures; names have a unique `step6d-*` prefix so they can be identified, but do not indiscriminately delete any records.
+Next.js (App Router), React, TypeScript, Tailwind CSS, PostgreSQL, Prisma 7 with the PostgreSQL adapter, Better Auth, Supabase S3-compatible private storage, Gmail SMTP, Vitest and Playwright. See `package.json` and `package-lock.json` for the exact installed versions. Node 24 and npm 10+ are required by the project.
 
-## Install
+## Functional scope
 
-1. Extract ZIP outside BuildTrack project.
-2. Copy `tests/rbac/rbac.integration.test.ts` into your existing project at the same relative path.
-3. Ensure Step 6A, 6B and 6C files already exist and all unit tests and typechecks are passing.
-4. Ensure test database migration status is up-to-date and `operational_role_assignment` table exists.
+| Area | Capabilities |
+| --- | --- |
+| Construction | Projects, sites, task CRUD, assignment, Kanban, dependencies, milestones, progress reports |
+| Contractors | Company management, affiliations, project assignments, scoped evidence submission |
+| Finance | Budgets and revisions, expense drafts, independent posting, void/replacement corrections, receipt images |
+| Inventory | Catalog, site stock, requisitions, issues, consumption, returns and stock movements |
+| Access | Invitation-only signup, email verification, password reset, organization membership and scoped RBAC |
+| Reporting | Role-aware analytics, reports, notifications and audit records |
+| Storage | Private presigned uploads, image validation/normalization, authorized short-lived reads; PDFs require a trusted malware scanner |
 
-## Run (Windows PowerShell)
+## Local installation (Windows PowerShell)
 
-Use the *same* PowerShell window for all commands:
+1. Clone the repository and enter its directory. Install Node.js 24 and PostgreSQL. Create an empty local `buildtrack_enterprise_demo` database on port 5433 (or `buildtrack_demo` for the smaller QA dataset). Use an authorized local database role.
+2. Run `npm ci`. Copy `.env.example` to `.env`, and set your local database URL, a unique random Better Auth secret, local auth URL, and SMTP settings. Never commit `.env`. For local demo login only, a valid dummy SMTP host can be used; actual email workflows require a reachable mail service. Set storage variables only when testing media with a dedicated private bucket. Do not set `NODE_ENV` explicitly.
+3. In the same shell, set `DATABASE_URL` explicitly to the local demo database (the seed does not load `.env`), and confirm the host/port/database before continuing. Run:
 
 ```powershell
-cd "C:\Users\manju\Downloads\buildtrack\buildtrack"
-
-# Remove an old override from another task.
-Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
-
-# Derive the isolated DB URL without printing credentials.
-$testUrl = node -e "const fs=require('node:fs');const dotenv=require('dotenv');const raw=dotenv.parse(fs.readFileSync('.env')).DATABASE_URL;if(!raw)throw Error('Missing DATABASE_URL');const u=new URL(raw);if(u.pathname!=='/buildtrack_dev'||!['localhost','127.0.0.1'].includes(u.hostname)||u.port!=='5433')throw Error('Unexpected source database');u.pathname='/buildtrack_auth_test';process.stdout.write(u.toString())"
-if ($LASTEXITCODE -ne 0 -or -not $testUrl) { throw "Failed to select isolated test database" }
-$env:DATABASE_URL = $testUrl
-Remove-Variable testUrl
-
-# Print only safe connection metadata.
-node -e "const u=new URL(process.env.DATABASE_URL);console.log('Database:',u.pathname.slice(1),'Host:',u.hostname,'Port:',u.port)"
-
-npx prisma migrate status
-# Verify output explicitly names buildtrack_auth_test and is up to date.
-
-$env:RUN_RBAC_INTEGRATION = "1"
-npm run test -- tests/rbac/rbac.integration.test.ts --testTimeout=30000 --maxWorkers=1
-
-# Clear overrides in this shell after testing.
-Remove-Item Env:RUN_RBAC_INTEGRATION -ErrorAction SilentlyContinue
-Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+npx prisma migrate deploy --config prisma7.config.ts
+npm run db:generate
+$env:BUILDTRACK_DEMO_SEED = "yes"
+$env:BUILDTRACK_DEMO_PASSWORD = [System.Net.NetworkCredential]::new("", (Read-Host "Unique local demo password (16+ characters)" -AsSecureString)).Password
+npx tsx scripts/seed-demo.ts --enterprise
+npx tsx scripts/seed-demo.ts --enterprise --verify
+npx tsx scripts/verify-release-data.ts
+Remove-Item Env:BUILDTRACK_DEMO_PASSWORD
+Remove-Item Env:BUILDTRACK_DEMO_SEED
+npm run dev
 ```
 
-## Test inventory (14)
+For the small dataset omit `--enterprise` and use `buildtrack_demo` instead; the release count verifier is for enterprise/submission only. Open http://localhost:3000/login. The local seeded owner is `owner@buildtrack.example.test`; use the local password entered during seeding. Other local roles are `admin`, `manager`, `engineer`, `finance`, `contractor`, `member`, `outside` at the same domain. These are synthetic, already-verified addresses, not real email inboxes.
 
-1. Non-owner cannot grant a role; no audit entry.
-2. Owner cannot self-grant.
-3. Cross-tenant member cannot be granted.
-4. Project role requires corresponding active project membership.
-5. Valid project grant is recorded with exactly one audit event.
-6. Duplicate live grant is rejected by DB unique index.
-7. Project scope and live assignment snapshot govern permissions.
-8. Revocation records audit and disables active grant.
-9. Repeat revocation fails.
-10. Site engineer grant without site assignment fails.
-11. Site engineer grant after site assignment succeeds.
-12. PostgreSQL rejects invalid role/scope.
-13. PostgreSQL rejects mismatched tenant/project foreign key.
-14. Unauthenticated context endpoint returns 401.
+## Evaluation data
 
-## Why this does not close Step 6 on its own
+The enterprise fixture targets the following counts **inside the main organization**. The foreign tenant is additional. Run `scripts/verify-release-data.ts` to verify actual records; the initial snapshot verifier requires an untouched fixture.
 
-- No actual signed Better Auth session is used for successful grant/revoke HTTP tests. The service tests build a **synthetic actor context** representing a DB-backed owner. This is intentional: the suite isolates transactional grant logic; a separate HTTP E2E suite must verify session-to-context resolution and active organization selection.
-- No business CRUD routes exist yet to exercise all resource guards; Step 8 must include full authorization tests for any new CRUD API.
-- Project membership revocation race protection should be reviewed for financial/inventory writes and any future multi-step operations.
-- Better Auth session revocation, ownership transfer and concurrent requests need additional integration coverage.
-- Previously disclosed PostgreSQL credentials must be rotated before deployment.
+| Entity | Minimum | Initial target |
+| --- | ---: | ---: |
+| Projects | 10 | 12 |
+| Tasks | 100 | 120 |
+| Contractor companies | 20 | 25 |
+| Expenses | 50 | 60 |
+| Materials | 30 | 40 |
+
+Other initial fixtures include 24 sites, 36 milestones, 120 stock balances, 200 receipt movements, 30 requisitions, 60 progress reports and 40 task dependencies. All data and historical audit examples are synthetic. Inventory balances reconcile; initial movements are receipts rather than a full issuance history.
+
+## Testing
+
+```powershell
+npm run db:validate
+npm run db:generate
+npm run typecheck
+npm run test -- --maxWorkers=1
+$files = Get-ChildItem tests -Recurse -Filter '*.test.mjs' | ForEach-Object FullName
+node --test $files
+npm run lint -- --ignore-pattern ".buildtrack-backups/**" --ignore-pattern ".buildtrack-e2e/**" --ignore-pattern ".buildtrack-storage-qa/**"
+npm run build
+npm audit --omit=dev --audit-level=high
+npm audit --audit-level=high
+```
+
+Database integration tests require explicit isolated local opt-ins; see `docs/step13e4-release-audit.md`. Browser tests use a disposable `buildtrack_e2e` clone; see `docs/step13e3b-playwright.md`. Email and storage QA must use their dedicated environments. Do not run local mutation tests against the cloud submission database. A public `/api/v1/health` response checks liveness only, not database readiness.
+
+## Cloud deployment and credentials
+
+See [deployment runbook](docs/step14-submission.md). Use a dedicated fresh Neon database, a private storage bucket, HTTPS and distinct role passwords. Share only evaluator credentials through a private channel; never publish secrets, database URLs, session cookies, signed file URLs or real customer data. Seed accounts use reserved `.test` addresses and cannot receive actual reset or verification emails. Test actual email delivery using separately invited addresses you control.
+
+## Release limitations
+
+- PDF publication is fail-closed until a trusted scanner is configured and tested; image receipts remain available. No real scanner deployment is included.
+- The deployment runbook requires live database/count, login, authorization, email, storage and rollback verification. Do not imply these have passed just because the scripts are present.
+- Distributed rate limiting, automated abandoned upload cleanup, storage quotas, load testing and comprehensive browser matrix remain production-hardening work.
+- This is a synthetic evaluation environment, not a production security certification. Do not upload confidential documents or real employee/customer information.
+
+## Technical references
+
+- `docs/ARCHITECTURE.md` — architecture and schema design history
+- `docs/api/openapi.yaml` — baseline API contract; implementation may contain later endpoints
+- `docs/step13e4-release-audit.md` — security hardening and regression runbook
+- `docs/step14-submission.md` — deployment, evaluation and rollback checklist

@@ -5,6 +5,7 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import sharp from "sharp";
 import { looksLikePdf, type DocumentMime } from "@/server/expense-documents/input";
+import { scanPdf, isScannedPdfKey } from "@/server/expense-documents/pdf-scan.mjs";
 import { ApiError } from "@/server/api/errors";
 import { imageSignatureMatches, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, type AcceptedMime } from "./input";
 
@@ -28,6 +29,9 @@ function storage() {
       region: env.MEDIA_S3_REGION!,
       ...(endpoint ? { endpoint } : {}),
       forcePathStyle: env.MEDIA_S3_FORCE_PATH_STYLE === "true",
+      // Supabase S3 compatibility: retain checksums required by an operation.
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
       credentials: { accessKeyId: env.MEDIA_S3_ACCESS_KEY_ID!, secretAccessKey: env.MEDIA_S3_SECRET_ACCESS_KEY! },
     }),
   };
@@ -114,7 +118,7 @@ export async function signedPrivateView(key: string): Promise<string> {
   }), { expiresIn: 60 });
 }
 
-/** Publish PDF as a private download; format checks are not malware scanning. */
+/** Publish only the exact bytes approved by the configured private malware scanner. */
 export async function publishExpenseDocument(stagingKey: string, finalKey: string, mimeType: DocumentMime, declaredSize: number) {
   if (mimeType !== "application/pdf") {
     const output = await sanitizeAndPublish(stagingKey, finalKey, mimeType, declaredSize);
@@ -137,11 +141,16 @@ export async function publishExpenseDocument(stagingKey: string, finalKey: strin
   if (!response.Body) throw new ApiError(422, "VALIDATION_ERROR", "Uploaded document is empty.");
   const input = await readBoundedBody(response.Body as AsyncIterable<Uint8Array>);
   if (input.length !== declaredSize || !looksLikePdf(input)) throw new ApiError(422, "VALIDATION_ERROR", "Invalid PDF signature or size.");
+  if (!isScannedPdfKey(finalKey)) throw new ApiError(503, "INTERNAL_ERROR", "PDF publication is unavailable.");
+  const verdict = await scanPdf(input);
+  if (verdict === "blocked") throw new ApiError(422, "VALIDATION_ERROR", "PDF failed security scanning. Remove it and upload a safe receipt.");
+  if (verdict !== "clean") throw new ApiError(503, "INTERNAL_ERROR", "PDF security scanning is unavailable. Retry later or remove the pending document and use an image receipt.");
   await client.send(new PutObjectCommand({ Bucket: bucket, Key: finalKey, Body: input, ContentType: mimeType,
     ContentDisposition: 'attachment; filename="expense-document.pdf"', CacheControl: "private, max-age=0, no-store" }));
   return { bytes: input.length, mimeType };
 }
 export async function signedExpenseDownload(key: string, mimeType: string) {
+  if (mimeType === "application/pdf" && !isScannedPdfKey(key)) throw new ApiError(503, "INTERNAL_ERROR", "Legacy PDF requires security review before download.");
   const { client, bucket } = storage();
   const filename = mimeType === "application/pdf" ? "expense-document.pdf" : "expense-receipt.webp";
   return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key,

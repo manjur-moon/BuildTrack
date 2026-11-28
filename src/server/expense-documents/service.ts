@@ -5,6 +5,7 @@ import { assertCurrentWriteAccess } from "@/server/construction/write-access";
 import { requireLiveProjectLock } from "@/server/construction/locking";
 import { audit, inventoryWrite, type Tx } from "@/server/inventory/transaction";
 import { deleteStoredObject, presignStagingUpload, publishExpenseDocument, signedExpenseDownload, temporaryKey } from "@/server/media/storage";
+import { pdfScannerConfigured, isScannedPdfKey } from "./pdf-scan.mjs";
 import { DOCUMENT_MIME, MAX_DOCUMENTS, type DocumentInput, type DocumentMime } from "./input";
 
 function missing(): never { throw new ApiError(404, "NOT_FOUND", "Expense document not found."); }
@@ -37,6 +38,7 @@ export async function mutateExpenseDocument(actor: AuthorizationContext, input: 
     const record=await inventoryWrite(actor,"expense-document.init",key,input,guard,async tx=>{
       const expense=await access(tx,actor,projectId,expenseId,true);
       verifyVersion(expense.updatedAt,input.expectedUpdatedAt);
+      if(input.mimeType === "application/pdf" && !pdfScannerConfigured()) throw new ApiError(503,"INTERNAL_ERROR","PDF security scanning is unavailable. Use a JPEG, PNG or WebP receipt.");
       if(await tx.fileAttachment.count({where})>=MAX_DOCUMENTS) conflict("Maximum 10 active documents per expense.");
       const recent=await tx.fileAttachment.count({where:{organizationId:actor.organizationId,uploadedByMembershipId:actor.membershipId,createdAt:{gte:new Date(Date.now()-3600000)}}});
       if(recent>=30) throw new ApiError(429,"RATE_LIMITED","Hourly upload limit reached.");
@@ -53,6 +55,7 @@ export async function mutateExpenseDocument(actor: AuthorizationContext, input: 
       if(!row || Date.now()-row.createdAt.getTime()>15*60000) conflict("Upload session expired or already completed. Refresh the ledger.");
       return row;
     });
+    if(input.mimeType === "application/pdf" && !pdfScannerConfigured()) throw new ApiError(503,"INTERNAL_ERROR","PDF security scanning is unavailable. Use an image receipt.");
     return {id:record.id,...await presignStagingUpload(pending.objectKey,input.mimeType)};
   }
   if(input.action === "remove") {
@@ -82,7 +85,7 @@ export async function mutateExpenseDocument(actor: AuthorizationContext, input: 
   if(pending.status==="READY") return {id:pending.id};
   if(!DOCUMENT_MIME.includes(pending.mimeType as DocumentMime)) conflict("Unsupported stored document type.");
   // Each attempt writes to a unique final key. Concurrent completions cannot overwrite approved evidence.
-  const finalKey=`expense-documents/${actor.organizationId}/${pending.id}/${crypto.randomUUID()}.${pending.mimeType==="application/pdf"?"pdf":"webp"}`;
+  const finalKey=`expense-documents/${actor.organizationId}/${pending.id}/${crypto.randomUUID()}.${pending.mimeType==="application/pdf"?"scanned-v1.pdf":"webp"}`;
   const output=await publishExpenseDocument(pending.objectKey,finalKey,pending.mimeType as DocumentMime,Number(pending.byteSize));
   const result=await prisma.$transaction(async tx=>{
     const expense=await access(tx,actor,projectId,expenseId,true);
@@ -102,5 +105,6 @@ export async function getExpenseDocumentUrl(actor: AuthorizationContext, id: str
     await access(tx,actor,document.expense.projectId,document.expense.id,false);
     return document;
   });
+  if(row.mimeType === "application/pdf" && !isScannedPdfKey(row.objectKey)) throw new ApiError(503,"INTERNAL_ERROR","Legacy PDF requires security review before download.");
   return signedExpenseDownload(row.objectKey,row.mimeType);
 }

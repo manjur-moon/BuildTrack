@@ -1,0 +1,11 @@
+import { describe,expect,it } from "vitest";
+import { assertDemoTarget } from "../../scripts/demo-seed-guard";
+import { assertEnterpriseCounts,contractorNames,enterpriseContractorEmail,enterpriseMinimum,enterpriseTarget,materialPlan,projectExpenseCount,projectPlan,projectTaskCount } from "../../scripts/enterprise-demo-plan";
+const env={DATABASE_URL:"postgresql://user:pw@localhost:5433/buildtrack_enterprise_demo",BUILDTRACK_DEMO_SEED:"yes",NODE_ENV:"development"};
+describe("Enterprise demo seed plan",()=>{
+  it("reaches every mandatory threshold in the main organization",()=>{for(const key of Object.keys(enterpriseMinimum) as (keyof typeof enterpriseMinimum)[])expect(enterpriseTarget[key]).toBeGreaterThanOrEqual(enterpriseMinimum[key]);expect(projectPlan.length+2).toBe(12);expect(projectPlan.reduce((sum,_,i)=>sum+projectTaskCount(i),7)).toBe(120);expect(projectPlan.reduce((sum,_,i)=>sum+projectExpenseCount(i),2)).toBe(60);expect(contractorNames.length+1).toBe(25);expect(materialPlan.length+2).toBe(40);});
+  it("uses distinct synthetic contractor emails and material names",()=>{expect(new Set(contractorNames.map((_,i)=>enterpriseContractorEmail(i))).size).toBe(24);expect(new Set(materialPlan.map(([name])=>name)).size).toBe(38);});
+  it("separates small and enterprise databases",()=>{expect(assertDemoTarget(env,"enterprise").pathname).toBe("/buildtrack_enterprise_demo");expect(()=>assertDemoTarget(env)).toThrow();expect(()=>assertDemoTarget({...env,DATABASE_URL:env.DATABASE_URL.replace("enterprise_demo","demo")},"enterprise")).toThrow();});
+  it("rejects live and unsafe routing overrides",()=>{for(const DATABASE_URL of [env.DATABASE_URL.replace("localhost","host.neon.tech"),env.DATABASE_URL.replace("enterprise_demo","dev"),env.DATABASE_URL+"?host=remote"])expect(()=>assertDemoTarget({...env,DATABASE_URL},"enterprise")).toThrow();expect(()=>assertDemoTarget({...env,NODE_ENV:"production"},"enterprise")).toThrow();expect(()=>assertDemoTarget({...env,BUILDTRACK_DEMO_SEED:"no"},"enterprise")).toThrow();});
+  it("rejects partial seed snapshots",()=>{expect(()=>assertEnterpriseCounts(enterpriseTarget)).not.toThrow();for(const key of Object.keys(enterpriseTarget) as (keyof typeof enterpriseTarget)[])expect(()=>assertEnterpriseCounts({...enterpriseTarget,[key]:enterpriseTarget[key]-1})).toThrow(key);});
+});
